@@ -4,6 +4,7 @@
 
 <h1 align="center">Hi 👋, I'm Keshav Laddha</h1>
 <h3 align="center">🚀 Full-Stack Web Developer | Building Scalable, Real-time Web Apps</h3>
+<p align="center"> <img src="https://komarev.com/ghpvc/?username=keshav-const&label=Profile%20views&color=0e75b6&style=flat" alt="keshav-const" /> </p>
 
 <p align="center">
   <a href="https://www.linkedin.com/in/keshav-laddha-523473322/" target="_blank">
