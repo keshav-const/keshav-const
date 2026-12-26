@@ -12,7 +12,7 @@ import path from 'node:path';
 const USER = 'keshav-const';
 const TZ = 'Asia/Kolkata';
 // repos never shown on the profile (the profile itself, and work not announced yet)
-const HIDDEN = new Set([USER, 'ProjectX']);
+const HIDDEN = new Set([USER]);
 const ACCENT = '#d4ff3a';
 const BG = '#07080a';
 const INK = '#e9e4d8';
@@ -106,7 +106,46 @@ async function contributions() {
   const j = await r.json();
   const weeks = j?.data?.user?.contributionsCollection?.contributionCalendar?.weeks;
   if (!weeks) throw new Error('no contribution calendar: ' + JSON.stringify(j).slice(0, 200));
-  return weeks.flatMap((w) => w.contributionDays.map((d) => ({ n: d.contributionCount, date: d.date })));
+  const days = weeks.flatMap((w) => w.contributionDays.map((d) => ({ n: d.contributionCount, date: d.date })));
+  // GitHub only counts commits on a repo's default branch, so work still on a feature branch
+  // (ProjectX's projectx-v2, for one) is added here: my commits not yet on the default branch.
+  const byDate = Object.fromEntries(days.map((d) => [d.date, d]));
+  const day = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(iso));
+  const seen = new Set();
+  let extra = 0;
+  for (const r of await ownRepos()) {
+    for (const b of await branches(r)) {
+      if (b === r.default_branch) continue;
+      const c = await gh(`/repos/${USER}/${r.name}/compare/${encodeURIComponent(r.default_branch)}...${encodeURIComponent(b)}`);
+      for (const k of c?.commits || []) {
+        if (seen.has(k.sha) || k.author?.login !== USER) continue;
+        seen.add(k.sha);
+        const d = byDate[day(k.commit.author.date)];
+        if (d) (d.n++, extra++);
+      }
+    }
+  }
+  console.log(`sky: ${extra} commits from branches GitHub does not count`);
+  return days;
+}
+
+const headers = () => {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  return { 'User-Agent': 'profile-build', Accept: 'application/vnd.github+json', ...(token ? { Authorization: `bearer ${token}` } : {}) };
+};
+async function gh(path) {
+  const r = await fetch('https://api.github.com' + path, { headers: headers() });
+  return r.ok ? r.json() : null;
+}
+let repoCache;
+async function ownRepos() {
+  repoCache ??= ((await gh(`/users/${USER}/repos?sort=pushed&per_page=100&type=owner`)) || []).filter((r) => !r.private && !r.fork && !HIDDEN.has(r.name));
+  return repoCache;
+}
+const branchCache = {};
+async function branches(r) {
+  branchCache[r.name] ??= ((await gh(`/repos/${USER}/${r.name}/branches?per_page=30`)) || []).map((b) => b.name);
+  return branchCache[r.name];
 }
 
 function sky(days) {
@@ -152,14 +191,15 @@ ${months.map((m) => `<text x="${m.x.toFixed(1)}" y="${bottom + 20}" font-family=
 
 // ---------- telemetry: latest commits and whether the demos answer ----------
 async function latest() {
-  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
-  const h = { 'User-Agent': 'profile-build', ...(token ? { Authorization: `bearer ${token}` } : {}) };
-  const repos = await (await fetch(`https://api.github.com/users/${USER}/repos?sort=pushed&per_page=12&type=owner`, { headers: h })).json();
+  // newest commit on any branch, so work on a feature branch shows up too
   const out = [];
-  for (const r of repos.filter((r) => !r.private && !r.fork && !HIDDEN.has(r.name)).slice(0, 4)) {
-    const c = (await (await fetch(`https://api.github.com/repos/${USER}/${r.name}/commits?per_page=1`, { headers: h })).json())[0];
-    if (!c) continue;
-    out.push({ repo: r.name, date: c.commit.author.date.slice(5, 10).replace('-', '·'), msg: c.commit.message.split('\n')[0] });
+  for (const r of (await ownRepos()).slice(0, 4)) {
+    let best;
+    for (const b of (await branches(r)).slice(0, 10)) {
+      const c = (await gh(`/repos/${USER}/${r.name}/commits?sha=${encodeURIComponent(b)}&per_page=1`))?.[0];
+      if (c && (!best || c.commit.author.date > best.commit.author.date)) best = c;
+    }
+    if (best) out.push({ repo: r.name, date: best.commit.author.date.slice(5, 10).replace('-', '·'), msg: best.commit.message.split('\n')[0] });
   }
   return out;
 }
